@@ -25,29 +25,30 @@ export async function apiRequest<T>(
   init: RequestInit = {},
 ): Promise<T> {
   const isNextApiRoute = path.startsWith("/api/");
-  const isAuthRequest = [
-    "/auth/login",
-    "/auth/register",
-    "/auth/verify-email",
-    "/auth/resend-verification",
-    "/auth/forgot-password",
-    "/auth/reset-password",
-  ].some((authPath) => path.split("?")[0] === authPath);
 
   if (!isNextApiRoute && !API_BASE_URL) {
     throw new Error("NEXT_PUBLIC_API_URL is not configured.");
   }
 
   const headers = new Headers(init.headers);
-  if (init.body && !headers.has("Content-Type"))
+  if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
+  }
   headers.set("Accept", "application/json");
 
-  const url = isNextApiRoute
-    ? path
-    : isAuthRequest
-      ? `${API_BASE_URL}${path}`
-      : `/api/backend${path}`;
+  const pathname = path.split("?")[0];
+  let url: string;
+  if (isNextApiRoute) {
+    url = path;
+  } else if (pathname === "/auth/login") {
+    url = `/api/auth${path.slice(pathname.length)}`;
+  } else if (pathname === "/auth/logout") {
+    url = `/api/auth/logout${path.slice(pathname.length)}`;
+  } else if (pathname.startsWith("/auth/")) {
+    url = `/api/auth/${path.slice("/auth/".length)}`;
+  } else {
+    url = `/api/backend${path}`;
+  }
   const response = await fetch(url, {
     ...init,
     headers,

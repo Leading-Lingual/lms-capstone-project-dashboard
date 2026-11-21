@@ -1,62 +1,48 @@
 import { getCookieValue } from "@/lib/utils";
 import { NextResponse } from "next/server";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL;
-
-if (!API_URL) {
-  throw new Error("NEXT_PUBLIC_API_URL is not defined");
-}
+const configuredApiUrl = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "");
+const API_BASE_URL = configuredApiUrl
+  ? configuredApiUrl.endsWith("/api/v1")
+    ? configuredApiUrl
+    : `${configuredApiUrl}/api/v1`
+  : undefined;
 
 export async function POST(request: Request) {
+  if (!API_BASE_URL) {
+    return NextResponse.json(
+      { message: "NEXT_PUBLIC_API_URL is not configured." },
+      { status: 500 },
+    );
+  }
+
   try {
-    if (!API_URL) {
-      throw new Error("API_URL is not defined");
-    }
-
     const body = await request.json();
-    const endpoint = "/api/v1/auth/login";
-    const origin = request.headers.get("origin") ?? new URL(request.url).origin;
-
-    const response = await fetch(`${API_URL}${endpoint}`, {
+    const upstreamResponse = await fetch(`${API_BASE_URL}/auth/login`, {
       method: "POST",
       headers: {
+        Accept: "application/json",
         "Content-Type": "application/json",
-        Origin: origin,
+        Origin: request.headers.get("origin") ?? new URL(request.url).origin,
       },
       body: JSON.stringify(body),
+      cache: "no-store",
     });
 
-    const backendCookies = response.headers.getSetCookie();
-
-    const lmsSessionCookie = backendCookies.find((cookie) =>
-      cookie.startsWith("lms_session="),
-    );
-
-    const data = await response.json();
-    if (!response.ok) {
-      return NextResponse.json(
-        {
-          message: data.message ?? "Authentication failed",
-          errors: data.errors,
-        },
-        {
-          status: response.status,
-        },
-      );
-    }
-
-    const lmsSession = getCookieValue(lmsSessionCookie);
-
-    const nextResponse = NextResponse.json({
-      ...data,
-      message: data.message ? data.message : "Login successful",
+    const data = await upstreamResponse.json().catch(() => ({}));
+    const response = NextResponse.json(data, {
+      status: upstreamResponse.status,
     });
 
-    // Refresh token — 7 days
-    if (lmsSession) {
-      nextResponse.cookies.set({
-        name: "lms_session",
-        value: lmsSession,
+    if (!upstreamResponse.ok) return response;
+
+    const sessionCookie = upstreamResponse
+      .headers.getSetCookie()
+      .find((cookie) => cookie.startsWith("lms_session="));
+    const sessionToken = getCookieValue(sessionCookie);
+
+    if (sessionToken) {
+      response.cookies.set("lms_session", sessionToken, {
         httpOnly: true,
         secure: process.env.NODE_ENV === "production",
         sameSite: "lax",
@@ -65,18 +51,12 @@ export async function POST(request: Request) {
       });
     }
 
-    return nextResponse;
+    return response;
   } catch (error) {
-    console.error("AUTH ROUTE ERROR:", error);
-
+    console.error("AUTH LOGIN ROUTE ERROR:", error);
     return NextResponse.json(
-      {
-        message:
-          error instanceof Error ? error.message : "Something went wrong",
-      },
-      {
-        status: 500,
-      },
+      { message: "Unable to sign in. Please try again." },
+      { status: 500 },
     );
   }
 }

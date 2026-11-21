@@ -1,4 +1,4 @@
-import { cookies } from "next/headers";
+import { getCookieValue } from "@/lib/utils";
 import { NextResponse, type NextRequest } from "next/server";
 
 const configuredApiUrl = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "");
@@ -19,9 +19,7 @@ async function forwardRequest(
     );
   }
 
-  const { path } = await context.params;
-  const sessionToken = (await cookies()).get("lms_session")?.value;
-
+  const sessionToken = request.cookies.get("lms_session")?.value;
   if (!sessionToken) {
     return NextResponse.json(
       { message: "Authentication required." },
@@ -29,20 +27,17 @@ async function forwardRequest(
     );
   }
 
+  const { path } = await context.params;
   const targetUrl = new URL(`${API_BASE_URL}/${path.join("/")}`);
   targetUrl.search = request.nextUrl.search;
 
-  const headers = new Headers();
+  const headers = new Headers({
+    Accept: request.headers.get("accept") ?? "application/json",
+    Cookie: `lms_session=${sessionToken}`,
+    Origin: request.headers.get("origin") ?? new URL(request.url).origin,
+  });
   const contentType = request.headers.get("content-type");
-
-  const origin = request.headers.get("origin") ?? new URL(request.url).origin;
-
   if (contentType) headers.set("Content-Type", contentType);
-  if (origin) headers.set("Origin", origin);
-
-  headers.delete("host");
-  headers.delete("content-length");
-  headers.delete("accept-encoding");
 
   const hasBody = !["GET", "HEAD"].includes(request.method);
   const upstreamResponse = await fetch(targetUrl, {
@@ -50,19 +45,34 @@ async function forwardRequest(
     headers,
     body: hasBody ? await request.arrayBuffer() : undefined,
     cache: "no-store",
-    credentials: "include",
   });
 
   const responseHeaders = new Headers();
-  const upstreamContentType = upstreamResponse.headers.get("content-type");
-  if (upstreamContentType) {
-    responseHeaders.set("Content-Type", upstreamContentType);
+  const responseContentType = upstreamResponse.headers.get("content-type");
+  if (responseContentType) {
+    responseHeaders.set("Content-Type", responseContentType);
   }
 
-  return new Response(upstreamResponse.body, {
+  const response = new NextResponse(upstreamResponse.body, {
     status: upstreamResponse.status,
     headers: responseHeaders,
   });
+  const refreshedCookie = upstreamResponse
+    .headers.getSetCookie()
+    .find((cookie) => cookie.startsWith("lms_session="));
+  const refreshedSession = getCookieValue(refreshedCookie);
+
+  if (refreshedSession) {
+    response.cookies.set("lms_session", refreshedSession, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
+      maxAge: 60 * 60 * 24 * 7,
+    });
+  }
+
+  return response;
 }
 
 export const GET = forwardRequest;

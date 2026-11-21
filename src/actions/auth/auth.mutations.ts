@@ -64,7 +64,7 @@ export function useLoginMutation() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (body: LoginRequest) =>
-      apiRequest<LoginData>("/api/auth", {
+      apiRequest<LoginData>("/auth/login", {
         method: "POST",
         body: JSON.stringify(body),
       }),
@@ -75,7 +75,7 @@ export function useLogoutMutation() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () =>
-      apiRequest<MessageData>("/api/auth/logout", { method: "POST" }),
+      apiRequest<MessageData>("/auth/logout", { method: "POST" }),
     onSuccess: () => {
       queryClient.removeQueries({ queryKey: authQueryKeys.me });
       queryClient.clear();
